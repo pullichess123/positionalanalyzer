@@ -6,6 +6,7 @@ import chess
 import pytest
 from chess.engine import Cp, Mate
 
+import find_mistakes as script
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.mistakes import find_mistakes, is_mistake
 from puzzle_trainer.storage import find_evaluation, open_database, save_mistakes
@@ -154,3 +155,20 @@ def test_cache_keeps_depths_apart():
         evaluator.evaluate(chess.Board())
     assert find_evaluation(connection, chess.STARTING_FEN, 5, evaluator.name)
     assert find_evaluation(connection, chess.STARTING_FEN, 6, evaluator.name) is None
+
+
+# --- The command ---
+
+def test_sample_is_the_same_every_time():
+    games = [{"url": str(n), "ended_at_utc": str(n)} for n in range(100)]
+    sample = script.choose_sample(games)
+    assert sample == script.choose_sample(games)
+    assert len({game["url"] for game in sample}) == 20
+    assert len(script.choose_sample(games[:5])) == 5
+
+
+def test_describe_uses_chess_notation():
+    mistake = {"move_number": 1, "fen": chess.STARTING_FEN, "played_move": "g1h3",
+               "best_move": "e2e4", "before_cp": 30, "before_mate": None,
+               "after_cp": None, "after_mate": -3}
+    assert script.describe(mistake) == "1. Nh3 (best: e4)  +0.30 -> #-3"
