@@ -10,7 +10,7 @@ import find_mistakes as script
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.mistakes import expected_points, game_phase, judge_moves, label_move
 from puzzle_trainer.storage import (
-    find_evaluation, open_database, rated_rapid_games, save_games, save_moves,
+    find_evaluation, open_database, rated_rapid_games, save_games, save_judged_game,
 )
 
 UNUSUAL_MOVE = chess.Move.from_uci("a1a2")  # A "best move" nobody plays in these games
@@ -151,8 +151,8 @@ def test_third_repetition_throws_away_the_win():
 def test_saving_a_game_again_replaces_its_moves():
     connection = open_database(":memory:")
     moves = judge_moves(make_game("1. e4 e5 2. Ke2"), fake_evaluate({n: Cp(0) for n in range(4)}))
-    save_moves(connection, "game/1", moves)
-    save_moves(connection, "game/1", moves)
+    save_judged_game(connection, "game/1", moves, [])
+    save_judged_game(connection, "game/1", moves, [])
     rows = connection.execute("SELECT * FROM moves").fetchall()
     assert [dict(row) for row in rows] == moves
 
@@ -175,16 +175,23 @@ def test_stockfish_finds_mate_in_one(fen, best_move, white_mates_in):
 
 
 @needs_stockfish
-def test_second_run_uses_only_the_cache():
-    connection = open_database(":memory:")
-    game = make_game("1. f3 e5 2. g4 Nc6")  # 2. g4 allows Qh4#
-    with Evaluator(connection, depth=5) as first:
-        moves = judge_moves(game, first.evaluate)
-    with Evaluator(connection, depth=5) as second:
-        assert judge_moves(game, second.evaluate) == moves
-    assert errors(moves)[-1]["played_move"] == "g2g4"
-    assert first.calls > 0
-    assert (second.calls, second.lookups) == (0, first.calls)
+def test_several_processes_save_games_and_a_rerun_uses_only_the_cache(tmp_path):
+    database = tmp_path / "test.db"
+    games = [{**make_game("1. f3 e5 2. g4 Nc6"), "url": str(n)} for n in range(6)]  # Allows Qh4#
+
+    # Stop after two games, as if the program had been interrupted.
+    stopped = script.judge_games(database, games, depth=5)
+    next(stopped), next(stopped)
+    stopped.close()
+    connection = open_database(database)
+    count_games = "SELECT COUNT(DISTINCT game_url) FROM moves"
+    assert connection.execute(count_games).fetchone()[0] == 2
+
+    # Every game has the same moves, so the rest need no new Stockfish work.
+    results = list(script.judge_games(database, games, depth=5))
+    assert connection.execute(count_games).fetchone()[0] == 6
+    assert sum(new for _, _, new, _ in results) == 0
+    assert all(errors(moves)[-1]["played_move"] == "g2g4" for _, moves, _, _ in results)
 
 
 @needs_stockfish
@@ -192,6 +199,7 @@ def test_cache_keeps_depths_apart():
     connection = open_database(":memory:")
     with Evaluator(connection, depth=5) as evaluator:
         evaluator.evaluate(chess.Board())
+    save_judged_game(connection, "game/1", [], evaluator.new_evaluations)
     assert find_evaluation(connection, chess.STARTING_FEN, 5, evaluator.name)
     assert find_evaluation(connection, chess.STARTING_FEN, 6, evaluator.name) is None
 

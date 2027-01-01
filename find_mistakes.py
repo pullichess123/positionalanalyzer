@@ -2,21 +2,24 @@
 
 `python find_mistakes.py` checks the same 20 randomly chosen games every time.
 Games under 10 moves are skipped, so slightly fewer may be analyzed.
-`python find_mistakes.py --all` checks every game. Finished work is never repeated.
+`python find_mistakes.py --all` checks every game. Each game is saved as soon as it is
+finished. If you stop the program, run it again and it continues where it left off.
 """
 
 import argparse
 import random
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import chess
 
 from fetch_games import DATABASE_PATH
-from puzzle_trainer.engine import Evaluator
+from puzzle_trainer.engine import DEPTH, Evaluator
 from puzzle_trainer.mistakes import judge_moves
-from puzzle_trainer.storage import open_database, rated_rapid_games, save_moves
+from puzzle_trainer.storage import open_database, rated_rapid_games, save_judged_game
 
+PROCESSES = 4  # Each one runs its own Stockfish
 SAMPLE_SIZE = 20
 SEED = 2026  # Any fixed number works. Changing it picks a different 20 games.
 
@@ -25,6 +28,36 @@ def choose_sample(games):
     """Pick the same random games each time, as long as no games are added."""
     sample = random.Random(SEED).sample(games, min(SAMPLE_SIZE, len(games)))
     return sorted(sample, key=lambda game: game["ended_at_utc"])
+
+
+def judge_game(database_path, game, depth):
+    """Judge one game. This runs in a separate process, which only reads the database."""
+    connection = open_database(database_path)
+    with Evaluator(connection, depth) as evaluator:
+        moves = judge_moves(game, evaluator.evaluate)
+    connection.close()
+    return moves, evaluator.new_evaluations, evaluator.lookups
+
+
+def judge_games(database_path, games, depth=DEPTH):
+    """Judge several games at once, saving each one as soon as it is finished.
+
+    Yields (game, moves, positions Stockfish judged, positions found in the cache).
+    """
+    connection = open_database(database_path)
+    pool = ProcessPoolExecutor(PROCESSES)
+    try:
+        # A "future" stands for a result that isn't ready yet.
+        futures = {pool.submit(judge_game, database_path, dict(game), depth): game
+                   for game in games}
+        for future in as_completed(futures):
+            game = futures[future]
+            moves, new_evaluations, lookups = future.result()
+            save_judged_game(connection, game["url"], moves, new_evaluations)
+            yield game, moves, len(new_evaluations), lookups
+    finally:
+        pool.shutdown(cancel_futures=True)  # If something failed, don't start more games
+        connection.close()
 
 
 def format_score(cp, mate):
@@ -58,23 +91,25 @@ def main():
     games = [game for game in games if game["for_analysis"]]
     print(f"Skipping {chosen - len(games)} of {chosen} games: under 10 moves.")
 
-    labels = Counter()
-    started = time.perf_counter()
-    with Evaluator(connection) as evaluator:
-        for number, game in enumerate(games, start=1):
-            moves = judge_moves(game, evaluator.evaluate)
-            save_moves(connection, game["url"], moves)
-            labels.update(move["label"] for move in moves)
-            print(f"\n[{number}/{len(games)}] {game['date']}  {game['color']}  {game['url']}")
-            for move in moves:
-                if move["label"]:
-                    print("  " + describe(move))
     connection.close()
+
+    labels = Counter()
+    judged = cached = 0
+    started = time.perf_counter()
+    results = judge_games(DATABASE_PATH, games)
+    for number, (game, moves, new, lookups) in enumerate(results, start=1):
+        labels.update(move["label"] for move in moves)
+        judged += new
+        cached += lookups
+        print(f"\n[{number}/{len(games)}] {game['date']}  {game['color']}  {game['url']}", flush=True)
+        for move in moves:
+            if move["label"]:
+                print("  " + describe(move))
 
     print(f"\n{len(games)} games: {labels['inaccuracy']} inaccuracies, "
           f"{labels['mistake']} mistakes, {labels['blunder']} blunders "
           f"in {sum(labels.values())} moves.")
-    print(f"Stockfish judged {evaluator.calls} positions and {evaluator.lookups} came from "
+    print(f"Stockfish judged {judged} positions and {cached} came from "
           f"the cache, in {time.perf_counter() - started:.0f} seconds.")
 
 

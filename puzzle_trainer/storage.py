@@ -71,7 +71,10 @@ INSERT OR REPLACE INTO games VALUES (
 )
 """
 
-SAVE_EVALUATION = "INSERT INTO evaluations VALUES (:fen, :depth, :engine, :cp, :mate, :best_move)"
+# Two processes can judge the same opening position at once. IGNORE keeps the first answer.
+SAVE_EVALUATION = """
+INSERT OR IGNORE INTO evaluations VALUES (:fen, :depth, :engine, :cp, :mate, :best_move)
+"""
 
 SAVE_MOVE = """
 INSERT INTO moves VALUES (
@@ -116,14 +119,10 @@ def find_evaluation(connection, fen, depth, engine):
     ).fetchone()
 
 
-def save_evaluation(connection, evaluation):
-    """Add one evaluation. It becomes permanent when the game's moves are saved."""
-    connection.execute(SAVE_EVALUATION, evaluation)
-
-
-def save_moves(connection, game_url, moves):
-    """Replace a game's moves, so analyzing it again never leaves duplicates."""
+def save_judged_game(connection, game_url, moves, evaluations):
+    """Save a game's new evaluations and replace its moves, so reruns leave no duplicates."""
     with connection:
+        connection.executemany(SAVE_EVALUATION, evaluations)
         connection.execute("DELETE FROM moves WHERE game_url = ?", (game_url,))
         connection.executemany(SAVE_MOVE, moves)
 
