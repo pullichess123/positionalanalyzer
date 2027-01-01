@@ -1,0 +1,11 @@
+# Private: the player's username, his games, and real expected results
+config.json
+data/
+*.db
+*.db-journal
+tests/private_games.json
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
