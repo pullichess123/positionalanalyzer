@@ -1,4 +1,4 @@
-"""Block 2: find the player's mistakes with Stockfish and save them.
+"""Block 2: judge the player's moves with Stockfish and save them.
 
 `python find_mistakes.py` checks the same 20 randomly chosen games every time.
 `python find_mistakes.py --all` checks every game. Finished work is never repeated.
@@ -7,13 +7,14 @@
 import argparse
 import random
 import time
+from collections import Counter
 
 import chess
 
 from fetch_games import DATABASE_PATH
 from puzzle_trainer.engine import Evaluator
-from puzzle_trainer.mistakes import find_mistakes
-from puzzle_trainer.storage import games_to_analyze, open_database, save_mistakes
+from puzzle_trainer.mistakes import judge_moves
+from puzzle_trainer.storage import games_to_analyze, open_database, save_moves
 
 SAMPLE_SIZE = 20
 SEED = 2026  # Any fixed number works. Changing it picks a different 20 games.
@@ -30,15 +31,16 @@ def format_score(cp, mate):
     return f"#{mate}" if mate is not None else f"{cp / 100:+.2f}"
 
 
-def describe(mistake):
-    """Write a mistake as one line, with moves in normal chess notation."""
-    board = chess.Board(mistake["fen"])
-    played, best = (board.san(chess.Move.from_uci(mistake[key]))
+def describe(move):
+    """Write a judged move as one line, in normal chess notation."""
+    board = chess.Board(move["fen"])
+    played, best = (board.san(chess.Move.from_uci(move[key]))
                     for key in ("played_move", "best_move"))
     dots = "." if board.turn == chess.WHITE else "..."
-    before = format_score(mistake["before_cp"], mistake["before_mate"])
-    after = format_score(mistake["after_cp"], mistake["after_mate"])
-    return f"{mistake['move_number']}{dots} {played} (best: {best})  {before} -> {after}"
+    before = format_score(move["before_cp"], move["before_mate"])
+    after = format_score(move["after_cp"], move["after_mate"])
+    return (f"{move['label']:<11} {move['move_number']}{dots} {played} (best: {best})  "
+            f"{before} -> {after}  (-{move['points_lost']:.2f})")
 
 
 def main():
@@ -51,19 +53,22 @@ def main():
     if not check_all:
         games = choose_sample(games)
 
-    total = 0
+    labels = Counter()
     started = time.perf_counter()
     with Evaluator(connection) as evaluator:
         for number, game in enumerate(games, start=1):
-            mistakes = find_mistakes(game, evaluator.evaluate)
-            save_mistakes(connection, game["url"], mistakes)
-            total += len(mistakes)
+            moves = judge_moves(game, evaluator.evaluate)
+            save_moves(connection, game["url"], moves)
+            labels.update(move["label"] for move in moves)
             print(f"\n[{number}/{len(games)}] {game['date']}  {game['color']}  {game['url']}")
-            for mistake in mistakes:
-                print("  " + describe(mistake))
+            for move in moves:
+                if move["label"]:
+                    print("  " + describe(move))
     connection.close()
 
-    print(f"\nFound {total} mistakes in {len(games)} games.")
+    print(f"\n{len(games)} games: {labels['inaccuracy']} inaccuracies, "
+          f"{labels['mistake']} mistakes, {labels['blunder']} blunders "
+          f"in {sum(labels.values())} moves.")
     print(f"Stockfish judged {evaluator.calls} positions and {evaluator.lookups} came from "
           f"the cache, in {time.perf_counter() - started:.0f} seconds.")
 

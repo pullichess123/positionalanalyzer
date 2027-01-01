@@ -1,4 +1,4 @@
-"""Saves games, evaluations and mistakes in a SQLite database (a single file on disk)."""
+"""Saves games, evaluations and judged moves in a SQLite database (a single file on disk)."""
 
 import sqlite3
 
@@ -40,18 +40,23 @@ CREATE TABLE IF NOT EXISTS evaluations (
 )
 """
 
-# Here + is good for our player, whichever color they had.
-CREATE_MISTAKES = """
-CREATE TABLE IF NOT EXISTS mistakes (
-    game_url    TEXT NOT NULL,
-    move_number INTEGER NOT NULL,
-    fen         TEXT NOT NULL,     -- the position before the mistake
-    played_move TEXT NOT NULL,
-    best_move   TEXT NOT NULL,
-    before_cp   INTEGER,
-    before_mate INTEGER,
-    after_cp    INTEGER,
-    after_mate  INTEGER,
+# Every move our player made, good or bad. Here + is good for them, whichever color they had.
+CREATE_MOVES = """
+CREATE TABLE IF NOT EXISTS moves (
+    game_url     TEXT NOT NULL,
+    move_number  INTEGER NOT NULL,
+    fen          TEXT NOT NULL,  -- the position before the move
+    played_move  TEXT NOT NULL,
+    best_move    TEXT NOT NULL,
+    before_cp    INTEGER,
+    before_mate  INTEGER,
+    after_cp     INTEGER,
+    after_mate   INTEGER,        -- 0 if the move gave checkmate
+    points_lost  REAL NOT NULL,  -- expected points, from 0 to 1
+    label        TEXT,           -- inaccuracy, mistake, blunder, or NULL for a fine move
+    phase        TEXT NOT NULL,  -- opening, middlegame or endgame
+    piece        TEXT NOT NULL,  -- the piece that was moved
+    seconds_left REAL,           -- on the player's clock when they started thinking
     PRIMARY KEY (game_url, move_number)
 )
 """
@@ -68,10 +73,11 @@ INSERT OR REPLACE INTO games VALUES (
 
 SAVE_EVALUATION = "INSERT INTO evaluations VALUES (:fen, :depth, :engine, :cp, :mate, :best_move)"
 
-SAVE_MISTAKE = """
-INSERT INTO mistakes VALUES (
+SAVE_MOVE = """
+INSERT INTO moves VALUES (
     :game_url, :move_number, :fen, :played_move, :best_move,
-    :before_cp, :before_mate, :after_cp, :after_mate
+    :before_cp, :before_mate, :after_cp, :after_mate,
+    :points_lost, :label, :phase, :piece, :seconds_left
 )
 """
 
@@ -80,7 +86,7 @@ def open_database(path):
     """Open the database, creating the file and its tables if needed."""
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row  # Lets us write row["opening"], not row[17]
-    for create_table in (CREATE_GAMES, CREATE_EVALUATIONS, CREATE_MISTAKES):
+    for create_table in (CREATE_GAMES, CREATE_EVALUATIONS, CREATE_MOVES):
         connection.execute(create_table)
     return connection
 
@@ -107,12 +113,20 @@ def find_evaluation(connection, fen, depth, engine):
 
 
 def save_evaluation(connection, evaluation):
-    """Add one evaluation. It becomes permanent when the game's mistakes are saved."""
+    """Add one evaluation. It becomes permanent when the game's moves are saved."""
     connection.execute(SAVE_EVALUATION, evaluation)
 
 
-def save_mistakes(connection, game_url, mistakes):
-    """Replace a game's mistakes, so analyzing it again never leaves duplicates."""
+def save_moves(connection, game_url, moves):
+    """Replace a game's moves, so analyzing it again never leaves duplicates."""
     with connection:
-        connection.execute("DELETE FROM mistakes WHERE game_url = ?", (game_url,))
-        connection.executemany(SAVE_MISTAKE, mistakes)
+        connection.execute("DELETE FROM moves WHERE game_url = ?", (game_url,))
+        connection.executemany(SAVE_MOVE, moves)
+
+
+def judged_moves(connection):
+    """Return every judged move, along with the color and opening of its game."""
+    return connection.execute(
+        "SELECT moves.*, games.color, games.opening FROM moves "
+        "JOIN games ON games.url = moves.game_url"
+    ).fetchall()
