@@ -24,9 +24,12 @@ You are helping me build a tool that turns the player's own mistakes into puzzle
 
 ## 4. Blocks
 CORE
-- Block 2 — Find mistakes: Stockfish analyzes each of the player's moves and saves every move where they lost 1.5+ pawns, with the position (FEN), their move, the best move, and the evaluation before and after. Cache evaluations; use ~depth 15.
-- Block 3 — Make puzzles: keep only positions with one clearly best move (e.g., best move at least 1.5 pawns better than the second-best). Skip already lost or won positions: skip a position if the second-best move is also +3 or better for the player, or if even the best move leaves the player at -3 or worse. Tag each puzzle with game phase, opening, date, and the player's time left on the clock (if available).
-- Block 4 — Trainer: a local Flask web page with a clickable board. The player plays a move and sees if it was right, plus the best line. Missed puzzles come back after 1, 3, then 7 days. Save their attempts.
+- Block 2 — Find mistakes: Stockfish analyzes each of the player's moves and saves the position (FEN), their move, the best move, and the evaluation before and after. Cache evaluations; use ~depth 15.
+  - Convert each evaluation to expected points (winning chances from 0 to 1) for the player, and label moves by expected points lost: Inaccuracy 0.05–0.10, Mistake 0.10–0.20, Blunder 0.20+. Save all three types.
+  - A missed forced mate counts only if the player's move lost the win (dropped below +3).
+  - Pattern report: show where the errors cluster by game phase, opening, piece moved, and time left on the player's clock.
+- Block 3 — Make puzzles: keep only positions with one clearly best move (at least 0.05 expected points better than the second-best). When several errors in a row share the same best move, keep only the first. Skip already lost or won positions: skip a position if the second-best move is also +3 or better for the player, or if even the best move leaves the player at -3 or worse. Tag each puzzle with game phase, opening, date, and the player's time left on the clock (if available).
+- Block 4 — Trainer: a local Flask web page with a clickable board. The player plays a move and sees if it was right, plus the best line. Accept any answer within 0.02 expected points of the best move. Missed puzzles come back after 1, 3, then 7 days. Save their attempts.
 - Block 5 — Progress: charts of accuracy over time, by game phase, and by opening.
 - Block 6 — README: what it does, how to run it, screenshots/demo, and tests.
 
