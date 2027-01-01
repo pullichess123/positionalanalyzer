@@ -9,3 +9,6 @@ tests/private_games.json
 __pycache__/
 .pytest_cache/
 .venv/
+
+# macOS folder settings
+.DS_Store
