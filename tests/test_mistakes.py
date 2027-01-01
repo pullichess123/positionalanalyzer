@@ -9,7 +9,9 @@ from chess.engine import Cp, Mate
 import find_mistakes as script
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.mistakes import expected_points, game_phase, judge_moves, label_move
-from puzzle_trainer.storage import find_evaluation, open_database, save_moves
+from puzzle_trainer.storage import (
+    find_evaluation, open_database, rated_rapid_games, save_games, save_moves,
+)
 
 UNUSUAL_MOVE = chess.Move.from_uci("a1a2")  # A "best move" nobody plays in these games
 
@@ -202,6 +204,21 @@ def test_sample_is_the_same_every_time():
     assert sample == script.choose_sample(games)
     assert len({game["url"] for game in sample}) == 20
     assert len(script.choose_sample(games[:5])) == 5
+
+
+def test_short_games_stay_in_the_pool_but_are_flagged():
+    row = dict(time_class="rapid", time_control="600", rated=True, color="white", opponent="x",
+               ended_at_utc="", date="", player_rating=1, opponent_rating=1, result="win",
+               score="1-0", ending="resigned", abandoned=False, eco=None, opening=None, pgn="")
+    connection = open_database(":memory:")
+    save_games(connection, [
+        {**row, "url": "long", "move_count": 30, "for_analysis": True},
+        {**row, "url": "short", "move_count": 1, "for_analysis": False},
+        {**row, "url": "empty", "move_count": 0, "for_analysis": False},
+        {**row, "url": "abandoned", "move_count": 30, "for_analysis": False, "abandoned": True},
+    ])
+    pool = rated_rapid_games(connection)
+    assert [(game["url"], game["for_analysis"]) for game in pool] == [("long", 1), ("short", 0)]
 
 
 def test_describe_uses_chess_notation():

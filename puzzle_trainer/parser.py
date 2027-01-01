@@ -10,6 +10,7 @@ import chess.pgn
 
 NEW_YORK = ZoneInfo("America/New_York")
 MIN_ANALYSIS_SECONDS = 10 * 60
+MIN_ANALYSIS_MOVES = 10  # Shorter games are stored, but not analyzed
 
 # Chess.com gives each player a result code. This is what each one means for them.
 RESULTS = {
@@ -69,7 +70,7 @@ def parse_game(raw, username):
         raise ValueError(f"The player is not in {raw['url']}")
 
     ended_at = datetime.fromtimestamp(raw["end_time"], tz=timezone.utc)
-    half_moves = game.end().ply()
+    move_count = (game.end().ply() + 1) // 2  # A White move plus Black's reply is one move
     result = RESULTS[player["result"]]  # An unknown code stops here with a KeyError
     abandoned = "abandoned" in (player["result"], opponent["result"])
     base = base_seconds(raw["time_control"])
@@ -96,9 +97,9 @@ def parse_game(raw, username):
             and long_enough
             and not abandoned
             and result != "no result"
-            and half_moves > 0
+            and move_count >= MIN_ANALYSIS_MOVES
         ),
-        "move_count": (half_moves + 1) // 2,  # A White move plus Black's reply is one move
+        "move_count": move_count,
         "eco": game.headers.get("ECO"),
         "opening": opening_name(raw.get("eco") or game.headers.get("ECOUrl")),
         "pgn": raw["pgn"],

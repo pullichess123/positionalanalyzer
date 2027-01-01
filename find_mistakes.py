@@ -1,6 +1,7 @@
 """Block 2: judge the player's moves with Stockfish and save them.
 
 `python find_mistakes.py` checks the same 20 randomly chosen games every time.
+Games under 10 moves are skipped, so slightly fewer may be analyzed.
 `python find_mistakes.py --all` checks every game. Finished work is never repeated.
 """
 
@@ -14,7 +15,7 @@ import chess
 from fetch_games import DATABASE_PATH
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.mistakes import judge_moves
-from puzzle_trainer.storage import games_to_analyze, open_database, save_moves
+from puzzle_trainer.storage import open_database, rated_rapid_games, save_moves
 
 SAMPLE_SIZE = 20
 SEED = 2026  # Any fixed number works. Changing it picks a different 20 games.
@@ -49,9 +50,13 @@ def main():
     check_all = parser.parse_args().all
 
     connection = open_database(DATABASE_PATH)
-    games = games_to_analyze(connection)
+    games = rated_rapid_games(connection)
     if not check_all:
         games = choose_sample(games)
+    # Drop short games after choosing, so this rule doesn't change which games are picked.
+    chosen = len(games)
+    games = [game for game in games if game["for_analysis"]]
+    print(f"Skipping {chosen - len(games)} of {chosen} games: under 10 moves.")
 
     labels = Counter()
     started = time.perf_counter()

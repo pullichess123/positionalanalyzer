@@ -14,7 +14,7 @@ You are helping me build a tool that turns the player's own mistakes into puzzle
 - Block 1 (Data) is DONE: 1,788 games stored in SQLite, 1,481 rated rapid games from the past year. Reuse this code and database; don't rebuild it.
 
 ## 3. Rules
-- Only use the player's rated rapid games from the past year. Store but skip abandoned games.
+- Only use the player's rated rapid games from the past year. Store but skip abandoned games and games with fewer than 10 moves (flagged with for_analysis = 0).
 - Privacy: keep the player's username, database, and any passwords/keys out of the public repo (local config or environment variables; database in .gitignore). Anonymize example games in the README.
 - Core stack: Python, python-chess, Stockfish, SQLite, pandas, Matplotlib, pytest, Flask, and a small HTML/JavaScript board page. Later blocks add only the tools named in that block. Don't add anything else unless I ask.
 - A puzzle must have ONE clearly best move. If the best and second-best moves are close, skip the position. Skip positions that were already hopelessly lost or completely won.

@@ -97,10 +97,14 @@ def save_games(connection, games):
         connection.executemany(SAVE_GAME, games)
 
 
-def games_to_analyze(connection):
-    """Return the rated rapid games worth studying, always in the same order."""
+def rated_rapid_games(connection):
+    """Return every finished rated rapid game with moves, always in the same order.
+
+    This includes games that are too short to study, which have for_analysis = 0.
+    """
     return connection.execute(
-        "SELECT * FROM games WHERE for_analysis AND time_class = 'rapid' ORDER BY url"
+        "SELECT * FROM games WHERE rated AND time_class = 'rapid' AND NOT abandoned "
+        "AND result <> 'no result' AND move_count > 0 ORDER BY url"
     ).fetchall()
 
 

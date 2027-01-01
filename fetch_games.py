@@ -36,7 +36,7 @@ def main():
     connection.close()
 
     print(f"Downloaded {len(raw_games)} games and stored {len(games)} standard games from {year}.")
-    print(f"{sum(game['for_analysis'] for game in games)} are rated, 10+ minutes and not abandoned.")
+    print(f"{sum(game['for_analysis'] for game in games)} are marked for analysis.")
 
 
 if __name__ == "__main__":
