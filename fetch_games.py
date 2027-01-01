@@ -6,9 +6,9 @@ Run `python fetch_games.py`. It is safe to run again whenever there are new game
 import json
 from pathlib import Path
 
-from positional_analyzer.chesscom import fetch_games
-from positional_analyzer.parser import parse_game
-from positional_analyzer.storage import open_database, save_games
+from puzzle_trainer.chesscom import fetch_games
+from puzzle_trainer.parser import parse_game
+from puzzle_trainer.storage import open_database, save_games
 
 PROJECT = Path(__file__).parent
 CONFIG_PATH = PROJECT / "config.json"

@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 import pytest
 
 import fetch_games as script
-from positional_analyzer import chesscom
-from positional_analyzer.parser import RESULTS, base_seconds, opening_name, parse_game
-from positional_analyzer.storage import open_database, save_games
+from puzzle_trainer import chesscom
+from puzzle_trainer.parser import RESULTS, base_seconds, opening_name, parse_game
+from puzzle_trainer.storage import open_database, save_games
 
 PLAYER = "TestPlayer"
 
