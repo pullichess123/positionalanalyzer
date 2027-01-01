@@ -1,6 +1,7 @@
 """Turns one raw Chess.com game into the flat row that we store."""
 
 import io
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -10,23 +11,22 @@ import chess.pgn
 NEW_YORK = ZoneInfo("America/New_York")
 MIN_ANALYSIS_SECONDS = 10 * 60
 
-# Chess.com gives each player a result code. "win" is a win, these are draws,
-# and every other code (resigned, checkmated, timeout, ...) is a loss.
-DRAW_CODES = {
-    "agreed",
-    "repetition",
-    "stalemate",
-    "insufficient",
-    "50move",
-    "timevsinsufficient",
+# Chess.com gives each player a result code. This is what each one means for them.
+RESULTS = {
+    "win": "win",
+    "agreed": "draw",
+    "repetition": "draw",
+    "stalemate": "draw",
+    "insufficient": "draw",
+    "50move": "draw",
+    "timevsinsufficient": "draw",
+    "resigned": "loss",
+    "checkmated": "loss",
+    "timeout": "loss",
+    "abandoned": "loss",
+    "lose": "loss",
+    "aborted": "no result",  # Cancelled, so nobody won or lost
 }
-
-
-def parse_result(code):
-    """Convert a Chess.com result code to "win", "draw" or "loss"."""
-    if code == "win":
-        return "win"
-    return "draw" if code in DRAW_CODES else "loss"
 
 
 def base_seconds(time_control):
@@ -43,11 +43,12 @@ def base_seconds(time_control):
 def opening_name(eco_url):
     """Read the opening's name from the end of its Chess.com link.
 
-    ".../openings/English-Opening" becomes "English Opening".
+    ".../openings/English-Opening" becomes "English Opening". Hyphens become
+    spaces, except between two O's, so castling still reads "O-O".
     """
     if not eco_url:
         return None
-    return eco_url.rstrip("/").split("/")[-1].replace("-", " ")
+    return re.sub(r"(?<!O)-|-(?!O)", " ", eco_url.rstrip("/").split("/")[-1])
 
 
 def parse_game(raw, username):
@@ -69,6 +70,7 @@ def parse_game(raw, username):
 
     ended_at = datetime.fromtimestamp(raw["end_time"], tz=timezone.utc)
     half_moves = game.end().ply()
+    result = RESULTS[player["result"]]  # An unknown code stops here with a KeyError
     abandoned = "abandoned" in (player["result"], opponent["result"])
     base = base_seconds(raw["time_control"])
     long_enough = base is not None and base >= MIN_ANALYSIS_SECONDS
@@ -84,12 +86,18 @@ def parse_game(raw, username):
         "opponent": opponent["username"],
         "player_rating": player["rating"],
         "opponent_rating": opponent["rating"],
-        "result": parse_result(player["result"]),
+        "result": result,
         "score": game.headers["Result"],
         # How the game ended: the loser's code, or the shared code for a draw.
         "ending": opponent["result"] if player["result"] == "win" else player["result"],
         "abandoned": abandoned,
-        "for_analysis": raw["rated"] and long_enough and not abandoned,
+        "for_analysis": (
+            raw["rated"]
+            and long_enough
+            and not abandoned
+            and result != "no result"
+            and half_moves > 0
+        ),
         "move_count": (half_moves + 1) // 2,  # A White move plus Black's reply is one move
         "eco": game.headers.get("ECO"),
         "opening": opening_name(raw.get("eco") or game.headers.get("ECOUrl")),

@@ -14,8 +14,8 @@ CREATE TABLE IF NOT EXISTS games (
     opponent        TEXT NOT NULL,
     player_rating   INTEGER NOT NULL,  -- Chess.com reports ratings after the game
     opponent_rating INTEGER NOT NULL,
-    result          TEXT NOT NULL,     -- win, draw or loss for our player
-    score           TEXT NOT NULL,     -- 1-0, 0-1 or 1/2-1/2
+    result          TEXT NOT NULL,     -- our player's win, draw, loss or no result
+    score           TEXT NOT NULL,     -- 1-0, 0-1, 1/2-1/2 or *
     ending          TEXT NOT NULL,     -- resigned, checkmated, agreed, ...
     abandoned       INTEGER NOT NULL,
     for_analysis    INTEGER NOT NULL,  -- 1 if later blocks should study this game

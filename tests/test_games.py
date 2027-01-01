@@ -6,7 +6,7 @@ import pytest
 
 import fetch_games as script
 from positional_analyzer import chesscom
-from positional_analyzer.parser import base_seconds, opening_name, parse_game, parse_result
+from positional_analyzer.parser import RESULTS, base_seconds, opening_name, parse_game
 from positional_analyzer.storage import open_database, save_games
 
 PLAYER = "TestPlayer"
@@ -95,16 +95,22 @@ def test_non_standard_games_are_skipped():
 
 @pytest.mark.parametrize("code, expected", [
     ("win", "win"), ("agreed", "draw"), ("timevsinsufficient", "draw"),
-    ("timeout", "loss"), ("abandoned", "loss"),
+    ("timeout", "loss"), ("abandoned", "loss"), ("aborted", "no result"),
 ])
-def test_parse_result(code, expected):
-    assert parse_result(code) == expected
+def test_result_codes(code, expected):
+    assert RESULTS[code] == expected
+
+
+def test_unknown_result_code_is_an_error():
+    with pytest.raises(KeyError):
+        parse_game(make_raw(codes=("something-new", "win")), PLAYER)
 
 
 def test_small_helpers():
     assert base_seconds("900+10") == 900
     assert base_seconds("1/86400") is None
     assert opening_name(None) is None
+    assert opening_name("x/openings/French-Defense...6.O-O-Be7") == "French Defense...6.O-O Be7"
 
 
 # --- Which games are marked for analysis ---
@@ -126,6 +132,13 @@ def test_abandoned_games_are_flagged_and_not_analyzed(codes):
     game = parse_game(make_raw(codes=codes), PLAYER)
     assert game["abandoned"] is True
     assert game["for_analysis"] is False
+
+
+def test_aborted_and_empty_games_are_not_analyzed():
+    aborted = parse_game(make_raw(codes=("aborted", "aborted"), score="*"), PLAYER)
+    empty = parse_game(make_raw(moves=""), PLAYER)
+    assert (aborted["result"], aborted["for_analysis"]) == ("no result", False)
+    assert (empty["move_count"], empty["for_analysis"]) == (0, False)
 
 
 # --- Year limits ---
