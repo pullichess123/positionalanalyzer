@@ -3,6 +3,9 @@
 `python make_puzzles.py` checks the games listed in data/sample_games.txt.
 `python make_puzzles.py --all` checks every game. Stockfish's answers are saved as
 each game finishes, so you can stop the program and continue later.
+
+Either way, the saved puzzles are replaced by the ones from the games checked. After a
+sample run, `--all` brings the full set back within seconds, since it's all cached.
 """
 
 import argparse
@@ -14,7 +17,7 @@ from fetch_games import DATABASE_PATH, PROJECT
 from puzzle_trainer.engine import DEPTH, Evaluator
 from puzzle_trainer.parallel import in_parallel
 from puzzle_trainer.patterns import ERRORS
-from puzzle_trainer.puzzles import build_puzzles, label_with_new_evals
+from puzzle_trainer.puzzles import build_puzzles, count_times_wrong, label_with_new_evals
 from puzzle_trainer.storage import (
     find_errors, find_top_moves, open_database, replace_puzzles, save_top_moves,
 )
@@ -51,12 +54,11 @@ def check_errors(database_path, errors, depth=DEPTH):
 
 
 def load_top_moves(connection, errors):
-    """Map each checked position to its two best moves, for the installed Stockfish."""
+    """Map each error's position to its two best moves, for the installed Stockfish."""
     with Evaluator(connection) as evaluator:
         engine = evaluator.name
-    found = {error["fen"]: find_top_moves(connection, error["fen"], DEPTH, engine)
-             for error in errors}
-    return {fen: top for fen, top in found.items() if top}
+    return {error["fen"]: find_top_moves(connection, error["fen"], DEPTH, engine)
+            for error in errors}
 
 
 def print_row(title, labels):
@@ -66,12 +68,11 @@ def print_row(title, labels):
           + "".join(f"{counts[label]:>12}" for label in ERRORS))
 
 
-def print_report(errors, top_moves, puzzles, skipped):
-    checked = [error for error in errors if error["fen"] in top_moves]
-    games = len({error["game_url"] for error in checked})
-    print(f"\nErrors checked so far come from {games} games.\n")
+def print_report(errors, top_moves, puzzles, skipped, wider_puzzles):
+    games = len({error["game_url"] for error in errors})
+    print(f"\n{len(errors)} errors from {games} games\n")
     print(f"{'':<32}{'total':>7}" + "".join(f"{label:>12}" for label in ERRORS))
-    print_row("Checked", [error["label"] for error in checked])
+    print_row("Checked", [error["label"] for error in errors])
     print_row("Kept", [puzzle["label"] for puzzle in puzzles])
 
     reasons = defaultdict(list)
@@ -80,12 +81,11 @@ def print_report(errors, top_moves, puzzles, skipped):
     for reason, labels in sorted(reasons.items(), key=lambda item: -len(item[1])):
         print_row(f"Skipped: {reason}", labels)
 
-    wider, _ = build_puzzles(errors, top_moves, min_gap=WIDER_GAP)
-    print_row(f"Kept with a {WIDER_GAP:.2f} gap", [puzzle["label"] for puzzle in wider])
+    print_row(f"Kept with a {WIDER_GAP:.2f} gap", [puzzle["label"] for puzzle in wider_puzzles])
 
     kept = {(puzzle["game_url"], puzzle["move_number"]) for puzzle in puzzles}
     changes = Counter()
-    for error in checked:
+    for error in errors:
         if (error["game_url"], error["move_number"]) in kept:
             new_label = label_with_new_evals(error, top_moves[error["fen"]])
             if new_label != error["label"]:
@@ -102,23 +102,24 @@ def main():
 
     connection = open_database(DATABASE_PATH)
     errors = find_errors(connection)
-    to_check = errors
+    times_wrong = count_times_wrong(errors)  # Always counts every game, even for the sample
     if not check_all:
         if not SAMPLE_PATH.exists():
             raise SystemExit(f"List some game links in {SAMPLE_PATH}, one per line, or use --all.")
         sample = set(SAMPLE_PATH.read_text().split())
-        to_check = [error for error in errors if error["game_url"] in sample]
+        errors = [error for error in errors if error["game_url"] in sample]
 
     started = time.perf_counter()
-    new, cached = check_errors(DATABASE_PATH, to_check)
+    new, cached = check_errors(DATABASE_PATH, errors)
     print(f"Stockfish checked {new} positions and {cached} came from the cache, "
           f"in {time.perf_counter() - started:.0f} seconds.")
 
     top_moves = load_top_moves(connection, errors)
-    puzzles, skipped = build_puzzles(errors, top_moves)
+    puzzles, skipped = build_puzzles(errors, top_moves, times_wrong)
+    wider_puzzles, _ = build_puzzles(errors, top_moves, times_wrong, min_gap=WIDER_GAP)
     replace_puzzles(connection, puzzles)
     connection.close()
-    print_report(errors, top_moves, puzzles, skipped)
+    print_report(errors, top_moves, puzzles, skipped, wider_puzzles)
 
 
 if __name__ == "__main__":

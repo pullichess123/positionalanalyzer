@@ -69,23 +69,25 @@ def make_puzzle(error, top, times_wrong):
     }
 
 
-def build_puzzles(errors, top_moves, min_gap=MIN_GAP):
+def count_times_wrong(errors):
+    """Count how often the player went wrong in each position."""
+    return Counter(position_key(error["fen"]) for error in errors)
+
+
+def build_puzzles(errors, top_moves, times_wrong, min_gap=MIN_GAP):
     """Return (puzzles, skipped), where skipped is a list of (error, reason).
 
-    `errors` must be in the order they were played. `top_moves` maps a FEN to
-    Stockfish's two best moves. Errors that aren't in it haven't been checked yet,
-    so they only count towards how often the player went wrong in a position.
+    `errors` must be in the order they were played. `top_moves` maps each FEN to
+    Stockfish's two best moves. `times_wrong` comes from count_times_wrong, and can
+    cover more games than `errors` does.
     """
-    times_wrong = Counter(position_key(error["fen"]) for error in errors)
     puzzles, skipped = [], []
     used_positions = set()
-    previous = None           # (game, move number, best move) of the last checked error
+    previous = None           # (game, move number, best move) of the last error
     run_has_puzzle = False    # True once a run of errors with one best move has its puzzle
 
     for error in errors:
-        top = top_moves.get(error["fen"])
-        if top is None:
-            continue
+        top = top_moves[error["fen"]]
         game, number, best_move = error["game_url"], error["move_number"], top["best_move"]
         if previous != (game, number - 1, best_move):
             run_has_puzzle = False  # A new run starts here

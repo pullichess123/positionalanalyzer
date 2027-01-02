@@ -9,7 +9,7 @@ import make_puzzles as script
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.puzzles import (
     ALREADY_LOST, ALREADY_WON, DUPLICATE, NO_SINGLE_BEST, PLAYED_BEST, REPEAT,
-    build_puzzles, label_with_new_evals, position_key, reason_to_skip,
+    build_puzzles, count_times_wrong, label_with_new_evals, position_key, reason_to_skip,
 )
 from puzzle_trainer.storage import open_database, replace_puzzles, save_top_moves
 
@@ -79,13 +79,17 @@ def test_a_larger_gap_keeps_fewer_positions():
 
 # --- Going through a list of errors ---
 
+def build(errors, top_moves):
+    return build_puzzles(errors, top_moves, count_times_wrong(errors))
+
+
 def fen_at(number):
     """Return a different position for each number."""
     return f"4k3/8/8/8/8/8/{number}P{7 - number}/4K3 w - - 0 {number}"
 
 
 def test_puzzle_has_everything_the_trainer_needs():
-    [puzzle], skipped = build_puzzles([make_error()], {WHITE_FEN: make_top(200, 0)})
+    [puzzle], skipped = build([make_error()], {WHITE_FEN: make_top(200, 0)})
     assert skipped == []
     assert puzzle == {
         "game_url": "game/1", "move_number": 1, "fen": WHITE_FEN, "label": "mistake",
@@ -102,7 +106,7 @@ def run_moves(numbers, tops):
     top_moves = {}
     for n, (best, second, *best_move) in tops.items():
         top_moves[fen_at(n)] = make_top(best, second, fen_at(n), *best_move)
-    puzzles, skipped = build_puzzles(errors, top_moves)
+    puzzles, skipped = build(errors, top_moves)
     return ([puzzle["move_number"] for puzzle in puzzles],
             [(error["move_number"], reason) for error, reason in skipped])
 
@@ -127,11 +131,11 @@ def test_if_the_first_of_a_run_is_skipped_the_next_can_be_kept():
 def test_same_position_on_another_move_number_is_a_duplicate():
     later = WHITE_FEN.replace("0 1", "4 3")
     assert position_key(later) == position_key(WHITE_FEN)
-    unchecked = WHITE_FEN.replace("0 1", "8 5")  # Counted, though Stockfish hasn't seen it
-    errors = [make_error(), make_error(later, game="game/2", number=3),
-              make_error(unchecked, game="game/3", number=5)]
+    unchecked = WHITE_FEN.replace("0 1", "8 5")  # From a game that isn't being checked
+    errors = [make_error(), make_error(later, game="game/2", number=3)]
+    times_wrong = count_times_wrong(errors + [make_error(unchecked, game="game/3", number=5)])
     tops = {WHITE_FEN: make_top(200, 0), later: make_top(200, 0, later)}
-    [puzzle], [(error, reason)] = build_puzzles(errors, tops)
+    [puzzle], [(error, reason)] = build_puzzles(errors, tops, times_wrong)
     assert (puzzle["game_url"], puzzle["times_wrong"]) == ("game/1", 3)
     assert (error["game_url"], reason) == ("game/2", DUPLICATE)
 
@@ -155,7 +159,7 @@ def test_label_with_new_evals(best, after_cp, after_mate, expected):
 
 def test_rebuilding_replaces_the_old_puzzles():
     connection = open_database(":memory:")
-    puzzles, _ = build_puzzles([make_error()], {WHITE_FEN: make_top(200, 0)})
+    puzzles, _ = build([make_error()], {WHITE_FEN: make_top(200, 0)})
     replace_puzzles(connection, puzzles)
     replace_puzzles(connection, puzzles)
     rows = connection.execute("SELECT * FROM puzzles").fetchall()
