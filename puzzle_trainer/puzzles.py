@@ -1,11 +1,17 @@
-"""Decides which of the player's errors make a fair puzzle with one clear answer."""
+"""Decides which of the player's errors make a fair puzzle with one clear answer.
 
+Every error gets a quick screening first. The ones that pass are rechecked at a higher
+depth, and must pass the same rules again with the more accurate evaluations.
+"""
+
+import io
 from collections import Counter
 
 import chess
+import chess.pgn
 from chess.engine import Cp, Mate
 
-from puzzle_trainer.mistakes import WINNING_CP, expected_points, label_move
+from puzzle_trainer.mistakes import WINNING_CP, expected_points, label_move, score_after
 
 MIN_GAP = 0.05  # How much better the best move must be than the second-best
 LOST_CP = -300  # At -3 or worse, even the best move doesn't save the game
@@ -16,6 +22,7 @@ ALREADY_WON = "already won"
 NO_SINGLE_BEST = "no single best move"
 REPEAT = "repeat of his previous error"
 DUPLICATE = "duplicate position"
+NOT_AN_ERROR = "his move was fine after all"
 
 
 def player_scores(top):
@@ -51,13 +58,36 @@ def position_key(fen):
     return " ".join(fen.split()[:4])
 
 
-def make_puzzle(error, top, times_wrong):
+def passes_screening(error, screened):
+    """True if an error is worth rechecking. `screened` maps a FEN to its two best moves."""
+    return reason_to_skip(error["played_move"], screened[error["fen"]]) is None
+
+
+def score_played_move(error, evaluate):
+    """Score the position after the player's move, where + is good for the player.
+
+    The game is replayed from the start, because a draw by repetition can only be
+    seen by looking at the earlier moves.
+    """
+    board = chess.Board()
+    for move in chess.pgn.read_game(io.StringIO(error["pgn"])).mainline_moves():
+        if board.fen() == error["fen"]:
+            break
+        board.push(move)
+    player = board.turn
+    board.push_uci(error["played_move"])
+    score = score_after(board, evaluate)
+    return score if player == chess.WHITE else -score
+
+
+def make_puzzle(error, top, label, times_wrong):
     """Combine an error and Stockfish's two best moves into a row for the database."""
     best, second = player_scores(top)
-    copied = ("game_url", "move_number", "fen", "label", "played_move",
+    copied = ("game_url", "move_number", "fen", "played_move",
               "phase", "opening", "date", "seconds_left")
     return {
         **{name: error[name] for name in copied},
+        "label": label,
         "best_move": top["best_move"],
         "best_cp": best.score(),
         "best_mate": best.mate(),
@@ -74,12 +104,15 @@ def count_times_wrong(errors):
     return Counter(position_key(error["fen"]) for error in errors)
 
 
-def build_puzzles(errors, top_moves, times_wrong, min_gap=MIN_GAP):
-    """Return (puzzles, skipped), where skipped is a list of (error, reason).
+def build_puzzles(errors, screened, rechecked, times_wrong, min_gap=MIN_GAP):
+    """Return (puzzles, skipped), where skipped is a list of (error, reason, depth).
 
-    `errors` must be in the order they were played. `top_moves` maps each FEN to
-    Stockfish's two best moves. `times_wrong` comes from count_times_wrong, and can
-    cover more games than `errors` does.
+    errors       in the order they were played
+    screened     maps each FEN to its two best moves at the lower depth
+    rechecked    maps the (game, move number) of each error that passed the screening
+                 to its two best moves and the score of the player's move, at the higher depth
+    times_wrong  from count_times_wrong, and can cover more games than `errors` does
+    min_gap      only applies to the recheck
     """
     puzzles, skipped = [], []
     used_positions = set()
@@ -87,14 +120,21 @@ def build_puzzles(errors, top_moves, times_wrong, min_gap=MIN_GAP):
     run_has_puzzle = False    # True once a run of errors with one best move has its puzzle
 
     for error in errors:
-        top = top_moves[error["fen"]]
-        game, number, best_move = error["game_url"], error["move_number"], top["best_move"]
-        if previous != (game, number - 1, best_move):
+        game, number = error["game_url"], error["move_number"]
+        top, label = screened[error["fen"]], None
+        reason = reason_to_skip(error["played_move"], top)
+        if reason is None:
+            top, played_score = rechecked[game, number]
+            reason = reason_to_skip(error["played_move"], top, min_gap)
+            label = label_move(player_scores(top)[0], played_score)
+            if reason is None and label is None:
+                reason = NOT_AN_ERROR
+
+        if previous != (game, number - 1, top["best_move"]):
             run_has_puzzle = False  # A new run starts here
-        previous = (game, number, best_move)
+        previous = (game, number, top["best_move"])
 
         position = position_key(error["fen"])
-        reason = reason_to_skip(error["played_move"], top, min_gap)
         if reason is None and run_has_puzzle:
             reason = REPEAT
         elif reason is None:
@@ -103,15 +143,8 @@ def build_puzzles(errors, top_moves, times_wrong, min_gap=MIN_GAP):
                 reason = DUPLICATE
 
         if reason:
-            skipped.append((error, reason))
+            skipped.append((error, reason, top["depth"]))
         else:
             used_positions.add(position)
-            puzzles.append(make_puzzle(error, top, times_wrong[position]))
+            puzzles.append(make_puzzle(error, top, label, times_wrong[position]))
     return puzzles, skipped
-
-
-def label_with_new_evals(error, top):
-    """Return the label his move would get if the newer best score were used instead."""
-    best, _ = player_scores(top)
-    after = Cp(error["after_cp"]) if error["after_mate"] is None else Mate(error["after_mate"])
-    return label_move(best, after)

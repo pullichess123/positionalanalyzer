@@ -8,7 +8,8 @@ from chess.engine import Cp, Mate
 
 from puzzle_trainer.storage import find_evaluation, find_top_moves
 
-DEPTH = 15
+DEPTH = 15          # For judging every move and screening puzzles
+RECHECK_DEPTH = 20  # For a more careful look at the puzzles that pass
 
 
 class Evaluator:

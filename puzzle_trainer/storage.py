@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS puzzles (
     game_url     TEXT NOT NULL,
     move_number  INTEGER NOT NULL,
     fen          TEXT NOT NULL,
-    label        TEXT NOT NULL,     -- inaccuracy, mistake or blunder
+    label        TEXT NOT NULL,     -- from the deeper recheck, so it can differ from moves
     played_move  TEXT NOT NULL,
     best_move    TEXT NOT NULL,
     best_cp      INTEGER,
@@ -197,7 +197,7 @@ def judged_moves(connection):
 def find_errors(connection):
     """Return every inaccuracy, mistake and blunder, from the oldest game to the newest."""
     return connection.execute(
-        "SELECT moves.*, games.opening, games.date FROM moves "
+        "SELECT moves.*, games.opening, games.date, games.pgn FROM moves "
         "JOIN games ON games.url = moves.game_url WHERE label IS NOT NULL "
         "ORDER BY games.ended_at_utc, game_url, move_number"
     ).fetchall()
@@ -211,8 +211,10 @@ def find_top_moves(connection, fen, depth, engine):
     ).fetchone()
 
 
-def save_top_moves(connection, rows):
+def save_top_moves(connection, rows, evaluations):
+    """Save the answers Stockfish gave while checking one game's errors."""
     with connection:
+        connection.executemany(SAVE_EVALUATION, evaluations)
         connection.executemany(SAVE_TOP_MOVES, rows)
 
 
