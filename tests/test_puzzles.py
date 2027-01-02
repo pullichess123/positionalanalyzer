@@ -1,10 +1,11 @@
-"""Tests for choosing puzzles. Apart from the last one, they use made-up evaluations."""
+"""Tests for choosing puzzles. Apart from the last ones, they use made-up evaluations."""
 
 import shutil
 
 import chess
 import pytest
 
+import make_puzzles as script
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.puzzles import (
     ALREADY_LOST, ALREADY_WON, DUPLICATE, NO_SINGLE_BEST, PLAYED_BEST, REPEAT,
@@ -161,7 +162,11 @@ def test_rebuilding_replaces_the_old_puzzles():
     assert [dict(row) for row in rows] == puzzles
 
 
-@pytest.mark.skipif(shutil.which("stockfish") is None, reason="Stockfish is not installed")
+needs_stockfish = pytest.mark.skipif(shutil.which("stockfish") is None,
+                                     reason="Stockfish is not installed")
+
+
+@needs_stockfish
 def test_stockfish_top_moves_are_cached():
     connection = open_database(":memory:")
     fen = "r5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1"  # Black mates in one
@@ -172,3 +177,11 @@ def test_stockfish_top_moves_are_cached():
         assert (len(evaluator.new_top_moves), evaluator.lookups) == (1, 1)
     assert (top["best_move"], top["best_mate"], top["best_line"]) == ("a8a1", -1, "a8a1")
     assert top["second_move"] != "a8a1" and top["second_mate"] is None
+
+
+@needs_stockfish
+def test_checking_errors_again_uses_only_the_cache(tmp_path):
+    database = tmp_path / "test.db"
+    errors = [make_error(WHITE_FEN), make_error(BLACK_FEN, game="game/2")]
+    assert script.check_errors(database, errors, depth=5) == (2, 0)
+    assert script.check_errors(database, errors, depth=5) == (0, 2)
