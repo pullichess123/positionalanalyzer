@@ -25,7 +25,8 @@ from puzzle_trainer.storage import (
 )
 
 SAMPLE_PATH = PROJECT / "data" / "sample_games.txt"
-WIDER_GAP = 0.10  # Only reported, to show what a stricter rule would keep
+GAPS_TO_COMPARE = (0.05, 0.07, 0.08, 0.10)  # Only reported, to show what each would keep
+PROGRESS_EVERY = 25  # Games between progress messages
 
 
 def check_game(database_path, depth, judge_played, errors):
@@ -53,10 +54,15 @@ def check_errors(database_path, errors, depth, judge_played=False):
     connection = open_database(database_path)
     new = cached = 0
     work = partial(check_game, database_path, depth, judge_played)
-    for _, (top_moves, evaluations, lookups) in in_parallel(work, list(errors_by_game.values())):
+    results = in_parallel(work, list(errors_by_game.values()))
+    for done, (_, (top_moves, evaluations, lookups)) in enumerate(results, start=1):
         save_top_moves(connection, top_moves, evaluations)
         new += len(top_moves) + len(evaluations)
         cached += lookups
+        if done % PROGRESS_EVERY == 0:
+            minutes = (time.perf_counter() - started) / 60
+            print(f"  depth {depth}: {done}/{len(errors_by_game)} games, {minutes:.0f} min",
+                  flush=True)
     connection.close()
     print(f"Depth {depth}: {len(errors)} errors, {new} new searches, {cached} from the cache, "
           f"{time.perf_counter() - started:.0f} seconds", flush=True)
@@ -86,7 +92,7 @@ def print_row(title, labels):
           + "".join(f"{counts[label]:>12}" for label in ERRORS))
 
 
-def print_report(errors, puzzles, skipped, wider_puzzles):
+def print_report(errors, puzzles, skipped, puzzles_by_gap):
     games = len({error["game_url"] for error in errors})
     print(f"\n{len(errors)} errors from {games} games. These rows use the original labels:\n")
     header = f"{'':<48}{'total':>7}" + "".join(f"{label:>12}" for label in ERRORS)
@@ -108,7 +114,11 @@ def print_report(errors, puzzles, skipped, wider_puzzles):
 
     print(f"\nThese rows use the labels from depth {RECHECK_DEPTH}:\n\n{header}")
     print_row("Kept", [puzzle["label"] for puzzle in puzzles])
-    print_row(f"Kept with a {WIDER_GAP:.2f} gap", [puzzle["label"] for puzzle in wider_puzzles])
+    for phase in ("opening", "middlegame", "endgame"):
+        print_row(f"  {phase}", [p["label"] for p in puzzles if p["phase"] == phase])
+    print()
+    for gap, kept in puzzles_by_gap.items():
+        print_row(f"Kept with a {gap:.2f} gap", [puzzle["label"] for puzzle in kept])
     print(f"\nPuzzles with a changed label: {sum(changes.values())}")
     for change, count in changes.most_common():
         print(f"  {change}: {count}")
@@ -135,10 +145,11 @@ def main():
     rechecked = recheck(connection, passed)
 
     puzzles, skipped = build_puzzles(errors, screened, rechecked, times_wrong)
-    wider_puzzles, _ = build_puzzles(errors, screened, rechecked, times_wrong, WIDER_GAP)
+    puzzles_by_gap = {gap: build_puzzles(errors, screened, rechecked, times_wrong, gap)[0]
+                      for gap in GAPS_TO_COMPARE}
     replace_puzzles(connection, puzzles)
     connection.close()
-    print_report(errors, puzzles, skipped, wider_puzzles)
+    print_report(errors, puzzles, skipped, puzzles_by_gap)
 
 
 if __name__ == "__main__":

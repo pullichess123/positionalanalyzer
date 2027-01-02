@@ -13,7 +13,11 @@ from chess.engine import Cp, Mate
 
 from puzzle_trainer.mistakes import WINNING_CP, expected_points, label_move, score_after
 
-MIN_GAP = 0.05  # How much better the best move must be than the second-best
+# How many expected points better the best move must be than the second-best.
+# The looser screening gap sends more positions to the recheck, so any final gap from
+# 0.05 up can be tried later without running Stockfish again.
+SCREENING_GAP = 0.05
+FINAL_GAP = 0.08
 LOST_CP = -300  # At -3 or worse, even the best move doesn't save the game
 
 PLAYED_BEST = "his move was best"
@@ -39,7 +43,7 @@ def points_gap(best, second):
     return expected_points(best) - expected_points(second)
 
 
-def reason_to_skip(played_move, top, min_gap=MIN_GAP):
+def reason_to_skip(played_move, top, min_gap):
     """Return why a position makes a bad puzzle, or None if it is a good one."""
     best, second = player_scores(top)
     if played_move == top["best_move"]:
@@ -60,7 +64,7 @@ def position_key(fen):
 
 def passes_screening(error, screened):
     """True if an error is worth rechecking. `screened` maps a FEN to its two best moves."""
-    return reason_to_skip(error["played_move"], screened[error["fen"]]) is None
+    return reason_to_skip(error["played_move"], screened[error["fen"]], SCREENING_GAP) is None
 
 
 def score_played_move(error, evaluate):
@@ -104,7 +108,7 @@ def count_times_wrong(errors):
     return Counter(position_key(error["fen"]) for error in errors)
 
 
-def build_puzzles(errors, screened, rechecked, times_wrong, min_gap=MIN_GAP):
+def build_puzzles(errors, screened, rechecked, times_wrong, final_gap=FINAL_GAP):
     """Return (puzzles, skipped), where skipped is a list of (error, reason, depth).
 
     errors       in the order they were played
@@ -112,7 +116,7 @@ def build_puzzles(errors, screened, rechecked, times_wrong, min_gap=MIN_GAP):
     rechecked    maps the (game, move number) of each error that passed the screening
                  to its two best moves and the score of the player's move, at the higher depth
     times_wrong  from count_times_wrong, and can cover more games than `errors` does
-    min_gap      only applies to the recheck
+    final_gap    the gap needed in the recheck
     """
     puzzles, skipped = [], []
     used_positions = set()
@@ -122,10 +126,10 @@ def build_puzzles(errors, screened, rechecked, times_wrong, min_gap=MIN_GAP):
     for error in errors:
         game, number = error["game_url"], error["move_number"]
         top, label = screened[error["fen"]], None
-        reason = reason_to_skip(error["played_move"], top)
+        reason = reason_to_skip(error["played_move"], top, SCREENING_GAP)
         if reason is None:
             top, played_score = rechecked[game, number]
-            reason = reason_to_skip(error["played_move"], top, min_gap)
+            reason = reason_to_skip(error["played_move"], top, final_gap)
             label = label_move(player_scores(top)[0], played_score)
             if reason is None and label is None:
                 reason = NOT_AN_ERROR

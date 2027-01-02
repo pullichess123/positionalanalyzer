@@ -10,6 +10,7 @@ import make_puzzles as script
 from puzzle_trainer.engine import Evaluator
 from puzzle_trainer.puzzles import (
     ALREADY_LOST, ALREADY_WON, DUPLICATE, NO_SINGLE_BEST, NOT_AN_ERROR, PLAYED_BEST, REPEAT,
+    SCREENING_GAP,
     build_puzzles, count_times_wrong, passes_screening, position_key, reason_to_skip,
     score_played_move,
 )
@@ -53,7 +54,7 @@ def make_error(fen=WHITE_FEN, game="game/1", number=1, played="a2a3", **changes)
     (-300, "#-3", ALREADY_LOST),
 ])
 def test_reason_to_skip(best, second, expected):
-    assert reason_to_skip("a2a3", make_top(best, second)) == expected
+    assert reason_to_skip("a2a3", make_top(best, second), SCREENING_GAP) == expected
 
 
 @pytest.mark.parametrize("best, second, expected", [
@@ -65,11 +66,12 @@ def test_reason_to_skip(best, second, expected):
     ("#5", "#2", ALREADY_LOST),
 ])
 def test_black_scores_are_flipped(best, second, expected):
-    assert reason_to_skip("a7a6", make_top(best, second, BLACK_FEN)) == expected
+    top = make_top(best, second, BLACK_FEN)
+    assert reason_to_skip("a7a6", top, SCREENING_GAP) == expected
 
 
 def test_his_move_can_turn_out_to_be_best():
-    assert reason_to_skip("e2e4", make_top(200, 0)) == PLAYED_BEST
+    assert reason_to_skip("e2e4", make_top(200, 0), SCREENING_GAP) == PLAYED_BEST
 
 
 def test_a_larger_gap_keeps_fewer_positions():
@@ -170,6 +172,21 @@ def test_recheck_applies_every_rule_again(best, second, best_move, expected):
     deeper = {WHITE_FEN: make_top(best, second, best_move=best_move)}
     puzzles, [(_, reason, depth)] = build([make_error()], {WHITE_FEN: make_top(200, 0)}, deeper)
     assert (puzzles, reason, depth) == ([], expected, 20)
+
+
+@pytest.mark.parametrize("second, kept_at_005, kept_at_008", [
+    (-54, False, False),  # Gap of 0.0496
+    (-55, True, False),   # Gap of 0.0505
+    (-87, True, False),   # Gap of 0.0794
+    (-88, True, True),    # Gap of 0.0803
+])
+def test_screening_gap_is_looser_than_the_final_gap(second, kept_at_005, kept_at_008):
+    error, screened = make_error(), {WHITE_FEN: make_top(0, second)}
+    assert passes_screening(error, screened) is kept_at_005
+    assert bool(build([error], screened, played=Cp(-300))[0]) is kept_at_008
+    if kept_at_005:  # The same recheck also answers what a looser final gap would keep
+        rechecked = {("game/1", 1): (screened[WHITE_FEN], Cp(-300))}
+        assert build_puzzles([error], screened, rechecked, count_times_wrong([error]), 0.05)[0]
 
 
 def test_positions_that_fail_the_screening_are_not_rechecked():
