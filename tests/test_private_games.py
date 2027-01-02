@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from fetch_games import DATABASE_PATH
-from positional_analyzer.storage import open_database
+from puzzle_trainer.storage import open_database
 
 EXPECTED_PATH = Path(__file__).parent / "private_games.json"
 

@@ -6,9 +6,9 @@ Run `python fetch_games.py`. It is safe to run again whenever there are new game
 import json
 from pathlib import Path
 
-from positional_analyzer.chesscom import fetch_games
-from positional_analyzer.parser import parse_game
-from positional_analyzer.storage import open_database, save_games
+from puzzle_trainer.chesscom import fetch_games
+from puzzle_trainer.parser import parse_game
+from puzzle_trainer.storage import open_database, save_games
 
 PROJECT = Path(__file__).parent
 CONFIG_PATH = PROJECT / "config.json"
@@ -36,7 +36,7 @@ def main():
     connection.close()
 
     print(f"Downloaded {len(raw_games)} games and stored {len(games)} standard games from {year}.")
-    print(f"{sum(game['for_analysis'] for game in games)} are rated, 10+ minutes and not abandoned.")
+    print(f"{sum(game['for_analysis'] for game in games)} are marked for analysis.")
 
 
 if __name__ == "__main__":

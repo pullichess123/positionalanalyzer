@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 import pytest
 
 import fetch_games as script
-from positional_analyzer import chesscom
-from positional_analyzer.parser import RESULTS, base_seconds, opening_name, parse_game
-from positional_analyzer.storage import open_database, save_games
+from puzzle_trainer import chesscom
+from puzzle_trainer.parser import RESULTS, base_seconds, opening_name, parse_game
+from puzzle_trainer.storage import open_database, save_games
 
 PLAYER = "TestPlayer"
 
@@ -124,18 +124,25 @@ def test_small_helpers():
     ({"rated": False}, False),
 ])
 def test_analyze_flag(changes, expected):
-    assert parse_game(make_raw(**changes), PLAYER)["for_analysis"] is expected
+    raw = make_raw(moves=shuffle(10), **changes)
+    assert parse_game(raw, PLAYER)["for_analysis"] is expected
+
+
+@pytest.mark.parametrize("full_moves, expected", [(9, False), (10, True)])
+def test_short_games_are_stored_but_not_analyzed(full_moves, expected):
+    game = parse_game(make_raw(moves=shuffle(full_moves)), PLAYER)
+    assert (game["move_count"], game["for_analysis"]) == (full_moves, expected)
 
 
 @pytest.mark.parametrize("codes", [("win", "abandoned"), ("abandoned", "win")])
 def test_abandoned_games_are_flagged_and_not_analyzed(codes):
-    game = parse_game(make_raw(codes=codes), PLAYER)
+    game = parse_game(make_raw(codes=codes, moves=shuffle(10)), PLAYER)
     assert game["abandoned"] is True
     assert game["for_analysis"] is False
 
 
 def test_aborted_and_empty_games_are_not_analyzed():
-    aborted = parse_game(make_raw(codes=("aborted", "aborted"), score="*"), PLAYER)
+    aborted = parse_game(make_raw(codes=("aborted", "aborted"), moves=shuffle(10), score="*"), PLAYER)
     empty = parse_game(make_raw(moves=""), PLAYER)
     assert (aborted["result"], aborted["for_analysis"]) == ("no result", False)
     assert (empty["move_count"], empty["for_analysis"]) == (0, False)
