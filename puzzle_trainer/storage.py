@@ -1,4 +1,4 @@
-"""Saves games, evaluations and judged moves in a SQLite database (a single file on disk)."""
+"""Saves games, evaluations, judged moves and puzzles in a SQLite database (a single file on disk)."""
 
 import sqlite3
 
@@ -61,6 +61,49 @@ CREATE TABLE IF NOT EXISTS moves (
 )
 """
 
+# Stockfish's two best moves in the positions where the player went wrong.
+# As in evaluations, + is good for White and one of cp and mate is always NULL.
+CREATE_TOP_MOVES = """
+CREATE TABLE IF NOT EXISTS top_moves (
+    fen         TEXT NOT NULL,
+    depth       INTEGER NOT NULL,
+    engine      TEXT NOT NULL,
+    best_move   TEXT NOT NULL,
+    best_cp     INTEGER,
+    best_mate   INTEGER,
+    second_move TEXT NOT NULL,
+    second_cp   INTEGER,
+    second_mate INTEGER,
+    best_line   TEXT NOT NULL,  -- the best move and what should follow, separated by spaces
+    PRIMARY KEY (fen, depth, engine)
+)
+"""
+
+# Here + is good for the player. The game and move number identify a puzzle, so
+# attempts saved in later blocks still match after the puzzles are rebuilt.
+CREATE_PUZZLES = """
+CREATE TABLE IF NOT EXISTS puzzles (
+    game_url     TEXT NOT NULL,
+    move_number  INTEGER NOT NULL,
+    fen          TEXT NOT NULL,
+    label        TEXT NOT NULL,     -- inaccuracy, mistake or blunder
+    played_move  TEXT NOT NULL,
+    best_move    TEXT NOT NULL,
+    best_cp      INTEGER,
+    best_mate    INTEGER,
+    second_move  TEXT NOT NULL,
+    second_cp    INTEGER,
+    second_mate  INTEGER,
+    best_line    TEXT NOT NULL,
+    phase        TEXT NOT NULL,
+    opening      TEXT,
+    date         TEXT NOT NULL,
+    seconds_left REAL,
+    times_wrong  INTEGER NOT NULL,  -- how often the player went wrong in this position
+    PRIMARY KEY (game_url, move_number)
+)
+"""
+
 # ":url" and the other names are filled in from each game's dict. SQLite inserts
 # them safely as data. REPLACE overwrites a game that is already stored.
 SAVE_GAME = """
@@ -84,12 +127,28 @@ INSERT INTO moves VALUES (
 )
 """
 
+SAVE_TOP_MOVES = """
+INSERT OR IGNORE INTO top_moves VALUES (
+    :fen, :depth, :engine, :best_move, :best_cp, :best_mate,
+    :second_move, :second_cp, :second_mate, :best_line
+)
+"""
+
+SAVE_PUZZLE = """
+INSERT INTO puzzles VALUES (
+    :game_url, :move_number, :fen, :label, :played_move, :best_move, :best_cp, :best_mate,
+    :second_move, :second_cp, :second_mate, :best_line, :phase, :opening, :date,
+    :seconds_left, :times_wrong
+)
+"""
+
 
 def open_database(path):
     """Open the database, creating the file and its tables if needed."""
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row  # Lets us write row["opening"], not row[17]
-    for create_table in (CREATE_GAMES, CREATE_EVALUATIONS, CREATE_MOVES):
+    for create_table in (CREATE_GAMES, CREATE_EVALUATIONS, CREATE_MOVES,
+                         CREATE_TOP_MOVES, CREATE_PUZZLES):
         connection.execute(create_table)
     return connection
 
@@ -133,3 +192,32 @@ def judged_moves(connection):
         "SELECT moves.*, games.color, games.opening FROM moves "
         "JOIN games ON games.url = moves.game_url"
     ).fetchall()
+
+
+def find_errors(connection):
+    """Return every inaccuracy, mistake and blunder, from the oldest game to the newest."""
+    return connection.execute(
+        "SELECT moves.*, games.opening, games.date FROM moves "
+        "JOIN games ON games.url = moves.game_url WHERE label IS NOT NULL "
+        "ORDER BY games.ended_at_utc, game_url, move_number"
+    ).fetchall()
+
+
+def find_top_moves(connection, fen, depth, engine):
+    """Return the saved top two moves for a position, or None if there aren't any."""
+    return connection.execute(
+        "SELECT * FROM top_moves WHERE fen = ? AND depth = ? AND engine = ?",
+        (fen, depth, engine),
+    ).fetchone()
+
+
+def save_top_moves(connection, rows):
+    with connection:
+        connection.executemany(SAVE_TOP_MOVES, rows)
+
+
+def replace_puzzles(connection, puzzles):
+    """Swap in a freshly built set of puzzles, or keep the old set if something fails."""
+    with connection:
+        connection.execute("DELETE FROM puzzles")
+        connection.executemany(SAVE_PUZZLE, puzzles)
