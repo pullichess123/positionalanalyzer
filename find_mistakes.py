@@ -10,16 +10,16 @@ import argparse
 import random
 import time
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import partial
 
 import chess
 
 from fetch_games import DATABASE_PATH
 from puzzle_trainer.engine import DEPTH, Evaluator
 from puzzle_trainer.mistakes import judge_moves
+from puzzle_trainer.parallel import in_parallel
 from puzzle_trainer.storage import open_database, rated_rapid_games, save_judged_game
 
-PROCESSES = 4  # Each one runs its own Stockfish
 SAMPLE_SIZE = 20
 SEED = 2026  # Any fixed number works. Changing it picks a different 20 games.
 
@@ -30,7 +30,7 @@ def choose_sample(games):
     return sorted(sample, key=lambda game: game["ended_at_utc"])
 
 
-def judge_game(database_path, game, depth):
+def judge_game(database_path, depth, game):
     """Judge one game. This runs in a separate process, which only reads the database."""
     connection = open_database(database_path)
     with Evaluator(connection, depth) as evaluator:
@@ -45,19 +45,12 @@ def judge_games(database_path, games, depth=DEPTH):
     Yields (game, moves, positions Stockfish judged, positions found in the cache).
     """
     connection = open_database(database_path)
-    pool = ProcessPoolExecutor(PROCESSES)
-    try:
-        # A "future" stands for a result that isn't ready yet.
-        futures = {pool.submit(judge_game, database_path, dict(game), depth): game
-                   for game in games}
-        for future in as_completed(futures):
-            game = futures[future]
-            moves, new_evaluations, lookups = future.result()
-            save_judged_game(connection, game["url"], moves, new_evaluations)
-            yield game, moves, len(new_evaluations), lookups
-    finally:
-        pool.shutdown(cancel_futures=True)  # If something failed, don't start more games
-        connection.close()
+    work = partial(judge_game, database_path, depth)
+    for game, result in in_parallel(work, [dict(game) for game in games]):
+        moves, new_evaluations, lookups = result
+        save_judged_game(connection, game["url"], moves, new_evaluations)
+        yield game, moves, len(new_evaluations), lookups
+    connection.close()
 
 
 def format_score(cp, mate):
