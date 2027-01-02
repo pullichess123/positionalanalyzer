@@ -1,4 +1,4 @@
-"""Saves games, evaluations, judged moves and puzzles in a SQLite database (a single file on disk)."""
+"""Saves games, evaluations, judged moves and puzzles in one SQLite database file."""
 
 import sqlite3
 
